@@ -63,7 +63,7 @@ impl PartyPolicy {
 
     /// The lists that apply to an attempt, added up; `None` where no list
     /// speaks about it at all.
-    fn applicable(&self, attempt: &Attempt) -> Option<Vec<PartyId>> {
+    fn applicable(&self, attempt: &Attempt) -> Option<impl Iterator<Item = &PartyId>> {
         let at = self.at.get(&attempt.artifact);
         let on = attempt
             .contract
@@ -78,9 +78,7 @@ impl PartyPolicy {
             self.everywhere
                 .iter()
                 .chain(at.into_iter().flatten())
-                .chain(on.into_iter().flatten())
-                .copied()
-                .collect(),
+                .chain(on.into_iter().flatten()),
         )
     }
 }
@@ -95,12 +93,8 @@ impl Authorizer for PartyPolicy {
     }
 
     fn decide(&self, identity: &IdentityFacts, attempt: &Attempt) -> Option<Decision> {
-        let allowed = self.applicable(attempt)?;
+        let mut allowed = self.applicable(attempt)?;
         let accountable = identity.accountable();
-        let contract = attempt
-            .contract
-            .as_ref()
-            .map_or_default(|contract| format!(" carrying {contract}"));
 
         let Some(party) = accountable.party_id else {
             return Some(Decision::denied(
@@ -114,9 +108,14 @@ impl Authorizer for PartyPolicy {
             ));
         };
 
-        if allowed.contains(&party) {
+        if allowed.any(|allowed| *allowed == party) {
             return Some(Decision::Allowed);
         }
+
+        let contract = attempt
+            .contract
+            .as_ref()
+            .map_or_default(|contract| format!(" carrying {contract}"));
 
         Some(Decision::denied(
             NAME,
@@ -176,7 +175,7 @@ mod tests {
                 &tls(Some(PartyId::new(2))),
                 &Attempt::now(Action::Receive, "party-x").on_contract("Orders"),
             )
-            .expect("an opinion");
+            .expect("party should have an opinion");
 
         assert_eq!(
             decision.to_string(),
@@ -201,7 +200,7 @@ mod tests {
         // artifact no list covers is still nothing to this policy.
         let decision = policy()
             .decide(&tls(None), &Attempt::now(Action::Receive, "party-x"))
-            .expect("an opinion");
+            .expect("party should have an opinion");
 
         assert_eq!(
             decision.to_string(),
